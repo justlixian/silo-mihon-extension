@@ -176,13 +176,11 @@ abstract class Silo :
         return FilterList(filters)
     }
 
-    private class SortFilter :
-        Filter.Select<String>("Sort by", SORT_LABELS) {
+    private class SortFilter : Filter.Select<String>("Sort by", SORT_LABELS) {
         val selected: String get() = SORT_VALUES[state]
     }
 
-    private class LibraryFilter(private val libraries: List<Pair<String, String>>) :
-        Filter.Select<String>("Library", (listOf("All libraries") + libraries.map { it.second }).toTypedArray()) {
+    private class LibraryFilter(private val libraries: List<Pair<String, String>>) : Filter.Select<String>("Library", (listOf("All libraries") + libraries.map { it.second }).toTypedArray()) {
         val selected: String get() = if (state == 0) "" else libraries[state - 1].first
     }
 
