@@ -43,7 +43,7 @@ jobs:
           APK_SRC=$(ls src/all/silo/build/outputs/apk/debug/*.apk | head -n 1)
           AAPT=$(ls $ANDROID_HOME/build-tools/*/aapt | sort -V | tail -n 1)
           BADGING=$("$AAPT" dump badging "$APK_SRC" | grep "^package:")
-          PKG=$(echo "$BADGING" | sed -n "s/.*name='\([^']*\)'.*/\1/p")
+          PKG="eu.kanade.tachiyomi.extension.all.silo"
           CODE=$(echo "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
           VER=$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
           APK_NAME="tachiyomi-all.silo-v${VER}.apk"
