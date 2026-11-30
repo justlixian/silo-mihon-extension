@@ -38,44 +38,78 @@ jobs:
           path: repo-branch
           persist-credentials: true
 
-      - name: Update Mihon repo
+      - name: Update Mihon store
         run: |
           APK_SRC=$(ls src/all/silo/build/outputs/apk/debug/*.apk | head -n 1)
           AAPT=$(ls $ANDROID_HOME/build-tools/*/aapt | sort -V | tail -n 1)
+          APKSIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -n 1)
           BADGING=$("$AAPT" dump badging "$APK_SRC" | grep "^package:")
           PKG="eu.kanade.tachiyomi.extension.all.silo"
           CODE=$(echo "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
           VER=$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+          KEY=$("$APKSIGNER" verify --print-certs "$APK_SRC" | grep -m1 "certificate SHA-256 digest" | awk '{print $NF}')
           APK_NAME="tachiyomi-all.silo-v${VER}.apk"
+          BASE="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/repo"
 
           cd repo-branch
           mkdir -p apk icon
-          rm -f apk/*.apk
+          rm -f apk/*.apk icon/*.png
           cp "../$APK_SRC" "apk/$APK_NAME"
-
           ICON=../src/all/silo/res/mipmap-xxxhdpi/ic_launcher.png
           if [ -f "$ICON" ]; then cp "$ICON" "icon/$PKG.png"; fi
 
-          python3 - <<EOF
-          import json
-          data = [{
-            "name": "Tachiyomi: Silo",
-            "pkg": "$PKG",
-            "apk": "$APK_NAME",
-            "lang": "all",
-            "code": int("$CODE"),
-            "version": "$VER",
-            "nsfw": 1,
-            "sources": [{
-              "name": "Silo",
-              "lang": "all",
-              "id": "2853343043095180159",
-              "baseUrl": ""
-            }]
-          }]
-          with open("index.min.json", "w") as f:
-              json.dump(data, f, separators=(",", ":"))
-          EOF
+          python3 - "$PKG" "$VER" "$CODE" "$APK_NAME" "$KEY" "$BASE" "https://github.com/${GITHUB_REPOSITORY}" <<'PY'
+          import gzip, json, sys
+
+          def varint(n):
+              out = bytearray()
+              while True:
+                  b = n & 0x7F
+                  n >>= 7
+                  if n:
+                      out.append(b | 0x80)
+                  else:
+                      out.append(b)
+                      return bytes(out)
+
+          def tag(f, wt):
+              return varint((f << 3) | wt)
+
+          def s(f, t):
+              if not t:
+                  return b""
+              d = t.encode()
+              return tag(f, 2) + varint(len(d)) + d
+
+          def i(f, n):
+              return tag(f, 0) + varint(n) if n else b""
+
+          def m(f, d):
+              return tag(f, 2) + varint(len(d)) + d
+
+          pkg, ver, code, apk, key, base, site = sys.argv[1:8]
+          lib = ".".join(ver.split(".")[:2])
+          SID = 2853343043095180159
+
+          source = i(1, SID) + s(2, "Silo") + s(3, "all") + s(4, site)
+          res = s(1, f"{base}/apk/{apk}") + s(2, f"{base}/icon/{pkg}.png")
+          ext = (s(1, "Tachiyomi: Silo") + s(2, pkg) + m(3, res) + s(4, lib)
+                 + i(5, int(code)) + s(6, ver) + i(7, 3) + m(8, source))
+          index = (s(1, "Silo") + s(2, "silo") + s(3, key) + m(4, s(1, site))
+                   + m(101, m(1, ext)))
+
+          open("index.pb", "wb").write(gzip.compress(index))
+          json.dump({"index_v2": f"{base}/index.pb",
+                     "meta": {"name": "Silo", "website": site,
+                              "signingKeyFingerprint": key}},
+                    open("repo.json", "w"), separators=(",", ":"))
+          json.dump([{"name": "Tachiyomi: Silo", "pkg": pkg, "apk": apk,
+                      "lang": "all", "code": int(code), "version": ver,
+                      "nsfw": 1,
+                      "sources": [{"name": "Silo", "lang": "all",
+                                   "id": str(SID), "baseUrl": ""}]}],
+                    open("index.min.json", "w"), separators=(",", ":"))
+          PY
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
