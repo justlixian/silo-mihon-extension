@@ -6,6 +6,7 @@ import androidx.preference.EditTextPreference
 import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.UnmeteredSource
+import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
 import eu.kanade.tachiyomi.source.model.Page
@@ -16,12 +17,18 @@ import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
 import keiyoushi.source.SMangaUpdate
+import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.getPreferencesLazy
 import keiyoushi.utils.parseAs
 import keiyoushi.zip.dataRange
 import keiyoushi.zip.range
 import keiyoushi.zip.readEntry
 import keiyoushi.zip.zipDirectory
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import net.greypanther.natsort.CaseInsensitiveSimpleNaturalComparator
 import okhttp3.Headers
 import okhttp3.HttpUrl
@@ -83,7 +90,12 @@ abstract class Silo :
         if (!request.url.encodedPath.endsWith("/profiles")) {
             builder.header("X-Profile-Id", profileId(chain, key))
         }
-        return chain.proceed(builder.build())
+        val response = chain.proceed(builder.build())
+        if (response.code == 401) {
+            response.close()
+            throw IOException("Silo rejected the API key. Check it in the source settings")
+        }
+        return response
     }
 
     private fun profileId(chain: Interceptor.Chain, key: String): String {
@@ -105,17 +117,21 @@ abstract class Silo :
     }
 
     // Popular
-    override suspend fun getPopularManga(page: Int): MangasPage = browse(page, "", "title")
+    override suspend fun getPopularManga(page: Int): MangasPage = browse(page, "", "title", "")
 
     // Latest
-    override suspend fun getLatestUpdates(page: Int): MangasPage = browse(page, "", "-added_at")
+    override suspend fun getLatestUpdates(page: Int): MangasPage = browse(page, "", "-added_at", "")
 
     // Search
-    override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage = browse(page, query, "title")
+    override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
+        val sort = filters.firstInstanceOrNull<SortFilter>()?.selected ?: "title"
+        val library = filters.firstInstanceOrNull<LibraryFilter>()?.selected.orEmpty()
+        return browse(page, query, sort, library)
+    }
 
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? = null
 
-    private suspend fun browse(page: Int, query: String, sort: String): MangasPage {
+    private suspend fun browse(page: Int, query: String, sort: String, library: String): MangasPage {
         if (baseUrl.isBlank()) throw IOException("Set the server URL in the source settings")
 
         val url = "$api/catalog".toHttpUrl().newBuilder()
@@ -123,7 +139,8 @@ abstract class Silo :
             .addQueryParameter("limit", PAGE_SIZE.toString())
             .addQueryParameter("sort", sort)
             .addQueryParameter("skip_total", "true")
-        if (libraryId.isNotEmpty()) url.addQueryParameter("library_id", libraryId)
+        val selectedLibrary = library.ifEmpty { libraryId }
+        if (selectedLibrary.isNotEmpty()) url.addQueryParameter("library_id", selectedLibrary)
         if (query.isNotBlank()) url.addQueryParameter("q", query)
 
         val key = url.build().toString()
@@ -138,6 +155,35 @@ abstract class Silo :
         nextCursor = cursor?.let { NextCursor(key, page + 1, it) }
 
         return MangasPage(catalog.items.map { it.toSManga(baseUrl) }, catalog.page?.hasMore == true)
+    }
+
+    // Filters: the library list comes from the server, so it is fetched in the background and cached
+    override val supportsFilterFetching get() = true
+
+    override suspend fun fetchFilterData(): JsonElement = client
+        .get("$api/user/libraries", Fetch.XHR)
+        .parseAs<JsonElement>()
+
+    override fun getFilterList(data: JsonElement?): FilterList {
+        val filters = mutableListOf<Filter<*>>(SortFilter())
+        val libraries = (data as? JsonObject)?.get("items")?.jsonArray.orEmpty().mapNotNull {
+            val obj = it.jsonObject
+            val id = obj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val name = obj["name"]?.jsonPrimitive?.content ?: id
+            id to name
+        }
+        if (libraries.isNotEmpty()) filters += LibraryFilter(libraries)
+        return FilterList(filters)
+    }
+
+    private class SortFilter :
+        Filter.Select<String>("Sort by", SORT_LABELS) {
+        val selected: String get() = SORT_VALUES[state]
+    }
+
+    private class LibraryFilter(private val libraries: List<Pair<String, String>>) :
+        Filter.Select<String>("Library", (listOf("All libraries") + libraries.map { it.second }).toTypedArray()) {
+        val selected: String get() = if (state == 0) "" else libraries[state - 1].first
     }
 
     // Details and chapters
@@ -257,6 +303,8 @@ abstract class Silo :
         private const val PREF_PROFILE = "profile_id"
         private const val PREF_LIBRARY = "library_id"
         private const val PAGE_SIZE = 50
+        private val SORT_LABELS = arrayOf("Title (A-Z)", "Title (Z-A)", "Newest added", "Oldest added")
+        private val SORT_VALUES = arrayOf("title", "-title", "-added_at", "added_at")
         private val IMAGE_EXTENSIONS = listOf(".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif")
     }
 }
