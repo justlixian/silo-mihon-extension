@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -30,3 +30,55 @@ jobs:
         with:
           name: silo-apk
           path: src/all/silo/build/outputs/apk/debug/*.apk
+
+      # ---- publish to the "repo" branch ----
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: repo
+          path: repo-branch
+          persist-credentials: true
+
+      - name: Update Mihon repo
+        run: |
+          APK_SRC=$(ls src/all/silo/build/outputs/apk/debug/*.apk | head -n 1)
+          AAPT=$(ls $ANDROID_HOME/build-tools/*/aapt | sort -V | tail -n 1)
+          BADGING=$("$AAPT" dump badging "$APK_SRC" | grep "^package:")
+          PKG=$(echo "$BADGING" | sed -n "s/.*name='\([^']*\)'.*/\1/p")
+          CODE=$(echo "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
+          VER=$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+          APK_NAME="tachiyomi-all.silo-v${VER}.apk"
+
+          cd repo-branch
+          mkdir -p apk icon
+          rm -f apk/*.apk
+          cp "../$APK_SRC" "apk/$APK_NAME"
+
+          ICON=../src/all/silo/res/mipmap-xxxhdpi/ic_launcher.png
+          if [ -f "$ICON" ]; then cp "$ICON" "icon/$PKG.png"; fi
+
+          python3 - <<EOF
+          import json
+          data = [{
+            "name": "Tachiyomi: Silo",
+            "pkg": "$PKG",
+            "apk": "$APK_NAME",
+            "lang": "all",
+            "code": int("$CODE"),
+            "version": "$VER",
+            "nsfw": 1,
+            "sources": [{
+              "name": "Silo",
+              "lang": "all",
+              "id": "2853343043095180159",
+              "baseUrl": ""
+            }]
+          }]
+          with open("index.min.json", "w") as f:
+              json.dump(data, f, separators=(",", ":"))
+          EOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Publish v${VER}"
+          git push origin repo
