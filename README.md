@@ -29,12 +29,21 @@ Open **Browse → Extensions → Silo → settings** and fill in:
 
 | Setting | Required | Notes |
 | --- | --- | --- |
-| Server URL | Yes | Address of your Silo server, including the port. |
+| Custom Base URL | Yes | Address of your Silo server, including the port. |
 | API key | Yes | Create one in Silo. It is sent as `Authorization: Bearer <key>`. |
-| Profile ID | No | Defaults to the account's primary profile. |
-| Library ID | No | Limit browsing to one library. Empty means all manga libraries. |
+| Profile | No | Pick a profile from the list. Defaults to the account's primary profile. |
+| Library | No | Pick one library as the default. "All libraries" shows every manga library. |
+
+The Profile and Library lists load from your server, so fill in the URL and API key first, then reopen the settings. If they only show the default entry, the server could not be reached.
 
 If your server is only reachable over a VPN such as Tailscale, keep it running on your phone while you read.
+
+## Browse filters
+
+Tap **Filter** in Browse (and tap **Reset** the first time so the list loads):
+
+- **Sort by**: Title (A-Z), Title (Z-A), Newest added, Oldest added.
+- **Library**: switch between your libraries without changing the setting.
 
 ## How it works
 
