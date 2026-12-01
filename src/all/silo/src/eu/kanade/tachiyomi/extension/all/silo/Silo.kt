@@ -6,6 +6,7 @@ import android.os.Looper
 import android.text.InputType
 import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
+import androidx.preference.MultiSelectListPreference
 import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.UnmeteredSource
@@ -64,8 +65,8 @@ abstract class Silo :
     private val profilePref: String
         get() = preferences.getString(PREF_PROFILE, "")!!.trim()
 
-    private val libraryId: String
-        get() = preferences.getString(PREF_LIBRARY, "")!!.trim()
+    private val libraryIds: List<String>
+        get() = preferences.getStringSet(PREF_LIBRARIES, emptySet()).orEmpty().sortedWith(compareBy({ it.length }, { it }))
 
     private val api: String
         get() = "$baseUrl/api/v2"
@@ -74,7 +75,7 @@ abstract class Silo :
     private var primaryProfileId: String? = null
 
     // Silo pages with cursors; Mihon asks for page numbers, so remember the cursor for the next page.
-    private class NextCursor(val key: String, val page: Int, val cursor: String)
+    private class NextCursor(val key: String, val page: Int, val index: Int, val cursor: String?)
 
     @Volatile
     private var nextCursor: NextCursor? = null
@@ -124,44 +125,54 @@ abstract class Silo :
     }
 
     // Popular
-    override suspend fun getPopularManga(page: Int): MangasPage = browse(page, "", "title", "")
+    override suspend fun getPopularManga(page: Int): MangasPage = browse(page, "", "title", emptyList())
 
     // Latest
-    override suspend fun getLatestUpdates(page: Int): MangasPage = browse(page, "", "-added_at", "")
+    override suspend fun getLatestUpdates(page: Int): MangasPage = browse(page, "", "-added_at", emptyList())
 
     // Search
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         val sort = filters.firstInstanceOrNull<SortFilter>()?.selected ?: "title"
-        val library = filters.firstInstanceOrNull<LibraryFilter>()?.selected.orEmpty()
-        return browse(page, query, sort, library)
+        val libraries = filters.firstInstanceOrNull<LibraryGroup>()?.selected.orEmpty()
+        return browse(page, query, sort, libraries)
     }
 
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? = null
 
-    private suspend fun browse(page: Int, query: String, sort: String, library: String): MangasPage {
+    // Several libraries are read one after another: all of the first, then the second, and so on
+    private suspend fun browse(page: Int, query: String, sort: String, libraries: List<String>): MangasPage {
         if (baseUrl.isBlank()) throw IOException("Set the server URL in the source settings")
+
+        val libs = libraries.ifEmpty { libraryIds }.ifEmpty { listOf("") }
+        val key = "$query|$sort|${libs.joinToString(",")}"
+        var index = 0
+        var cursor: String? = null
+        if (page > 1) {
+            val next = nextCursor?.takeIf { it.key == key && it.page == page }
+                ?: return MangasPage(emptyList(), false)
+            index = next.index
+            cursor = next.cursor
+        }
 
         val url = "$api/catalog".toHttpUrl().newBuilder()
             .addQueryParameter("type", "manga")
             .addQueryParameter("limit", PAGE_SIZE.toString())
             .addQueryParameter("sort", sort)
             .addQueryParameter("skip_total", "true")
-        val selectedLibrary = library.ifEmpty { libraryId }
-        if (selectedLibrary.isNotEmpty()) url.addQueryParameter("library_id", selectedLibrary)
+        if (libs[index].isNotEmpty()) url.addQueryParameter("library_id", libs[index])
         if (query.isNotBlank()) url.addQueryParameter("q", query)
-
-        val key = url.build().toString()
-        if (page > 1) {
-            val next = nextCursor?.takeIf { it.key == key && it.page == page }
-                ?: return MangasPage(emptyList(), false)
-            url.addQueryParameter("cursor", next.cursor)
-        }
+        if (cursor != null) url.addQueryParameter("cursor", cursor)
 
         val catalog = client.get(url.build(), Fetch.XHR).parseAs<CatalogDto>()
-        val cursor = catalog.page?.nextCursor
-        nextCursor = cursor?.let { NextCursor(key, page + 1, it) }
+        val moreCursor = catalog.page?.takeIf { it.hasMore }?.nextCursor
+        val next = when {
+            moreCursor != null -> NextCursor(key, page + 1, index, moreCursor)
+            index + 1 < libs.size -> NextCursor(key, page + 1, index + 1, null)
+            else -> null
+        }
+        nextCursor = next
 
-        return MangasPage(catalog.items.map { it.toSManga(baseUrl) }, catalog.page?.hasMore == true)
+        return MangasPage(catalog.items.map { it.toSManga(baseUrl) }, next != null)
     }
 
     // Filters: the library list comes from the server, so it is fetched in the background and cached
@@ -173,13 +184,14 @@ abstract class Silo :
 
     override fun getFilterList(data: JsonElement?): FilterList {
         val filters = mutableListOf<Filter<*>>(SortFilter())
-        val libraries = parseItems(data)
-        if (libraries.isNotEmpty()) filters += LibraryFilter(libraries)
+        val libraries = parseItems(data, "manga")
+        if (libraries.isNotEmpty()) filters += LibraryGroup(libraries)
         return FilterList(filters)
     }
 
-    private fun parseItems(data: JsonElement?): List<Pair<String, String>> = (data as? JsonObject)?.get("items")?.jsonArray.orEmpty().mapNotNull {
+    private fun parseItems(data: JsonElement?, type: String? = null): List<Pair<String, String>> = (data as? JsonObject)?.get("items")?.jsonArray.orEmpty().mapNotNull {
         val obj = it.jsonObject
+        if (type != null && obj["type"]?.jsonPrimitive?.content != type) return@mapNotNull null
         val id = obj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
         val name = obj["name"]?.jsonPrimitive?.content ?: id
         id to name
@@ -189,8 +201,10 @@ abstract class Silo :
         val selected: String get() = SORT_VALUES[state]
     }
 
-    private class LibraryFilter(private val libraries: List<Pair<String, String>>) : Filter.Select<String>("Library", (listOf("All libraries") + libraries.map { it.second }).toTypedArray()) {
-        val selected: String get() = if (state == 0) "" else libraries[state - 1].first
+    private class LibraryCheckBox(val id: String, name: String) : Filter.CheckBox(name)
+
+    private class LibraryGroup(libraries: List<Pair<String, String>>) : Filter.Group<LibraryCheckBox>("Libraries (none ticked uses the setting)", libraries.map { LibraryCheckBox(it.first, it.second) }) {
+        val selected: List<String> get() = state.filter { it.state }.map { it.id }
     }
 
     // Details and chapters
@@ -292,7 +306,7 @@ abstract class Silo :
             }
         }.let(screen::addPreference)
 
-        val profilePref = ListPreference(screen.context).apply {
+        val profileList = ListPreference(screen.context).apply {
             key = PREF_PROFILE
             title = "Profile"
             summary = "%s"
@@ -300,43 +314,46 @@ abstract class Silo :
             entryValues = arrayOf("")
             setDefaultValue("")
         }
-        screen.addPreference(profilePref)
-        loadChoices(profilePref, "profiles", "Primary profile")
-
-        val libraryPref = ListPreference(screen.context).apply {
-            key = PREF_LIBRARY
-            title = "Library"
-            summary = "%s"
-            entries = arrayOf("All libraries")
-            entryValues = arrayOf("")
-            setDefaultValue("")
+        screen.addPreference(profileList)
+        loadChoices("profiles", null) { items ->
+            profileList.entries = (listOf("Primary profile") + items.map { it.second }).toTypedArray()
+            profileList.entryValues = (listOf("") + items.map { it.first }).toTypedArray()
         }
-        screen.addPreference(libraryPref)
-        loadChoices(libraryPref, "user/libraries", "All libraries")
+
+        val libraryList = MultiSelectListPreference(screen.context).apply {
+            key = PREF_LIBRARIES
+            title = "Libraries"
+            summary = "Pick one or more. None ticked shows every manga library"
+            entries = emptyArray<CharSequence>()
+            entryValues = emptyArray<CharSequence>()
+            setDefaultValue(emptySet<String>())
+        }
+        screen.addPreference(libraryList)
+        loadChoices("user/libraries", "manga") { items ->
+            libraryList.entries = items.map { it.second }.toTypedArray()
+            libraryList.entryValues = items.map { it.first }.toTypedArray()
+        }
     }
 
-    // The choices come from the server, so the list fills in once they have loaded
+    // The choices come from the server, so the lists fill in once they have loaded
     @OptIn(DelicateCoroutinesApi::class)
-    private fun loadChoices(pref: ListPreference, path: String, allLabel: String) {
+    private fun loadChoices(path: String, type: String?, onLoaded: (List<Pair<String, String>>) -> Unit) {
         if (baseUrl.isBlank() || apiKey.isEmpty()) return
         GlobalScope.launch(Dispatchers.IO) {
             val items = try {
-                parseItems(client.get("$api/$path", Fetch.XHR).parseAs<JsonElement>())
+                parseItems(client.get("$api/$path", Fetch.XHR).parseAs<JsonElement>(), type)
             } catch (_: Exception) {
                 return@launch
             }
             if (items.isEmpty()) return@launch
-            Handler(Looper.getMainLooper()).post {
-                pref.entries = (listOf(allLabel) + items.map { it.second }).toTypedArray()
-                pref.entryValues = (listOf("") + items.map { it.first }).toTypedArray()
-            }
+            Handler(Looper.getMainLooper()).post { onLoaded(items) }
         }
     }
 
     companion object {
         private const val PREF_API_KEY = "api_key"
         private const val PREF_PROFILE = "profile_id"
-        private const val PREF_LIBRARY = "library_id"
+        private const val PREF_LIBRARIES = "library_ids"
         private const val PAGE_SIZE = 50
         private val SORT_LABELS = arrayOf("Title (A-Z)", "Title (Z-A)", "Newest added", "Oldest added")
         private val SORT_VALUES = arrayOf("title", "-title", "-added_at", "added_at")
