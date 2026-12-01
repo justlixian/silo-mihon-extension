@@ -1,8 +1,11 @@
 package eu.kanade.tachiyomi.extension.all.silo
 
 import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import androidx.preference.EditTextPreference
+import androidx.preference.ListPreference
 import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.UnmeteredSource
@@ -24,6 +27,10 @@ import keiyoushi.zip.dataRange
 import keiyoushi.zip.range
 import keiyoushi.zip.readEntry
 import keiyoushi.zip.zipDirectory
+import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -166,14 +173,16 @@ abstract class Silo :
 
     override fun getFilterList(data: JsonElement?): FilterList {
         val filters = mutableListOf<Filter<*>>(SortFilter())
-        val libraries = (data as? JsonObject)?.get("items")?.jsonArray.orEmpty().mapNotNull {
-            val obj = it.jsonObject
-            val id = obj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
-            val name = obj["name"]?.jsonPrimitive?.content ?: id
-            id to name
-        }
+        val libraries = parseLibraries(data)
         if (libraries.isNotEmpty()) filters += LibraryFilter(libraries)
         return FilterList(filters)
+    }
+
+    private fun parseLibraries(data: JsonElement?): List<Pair<String, String>> = (data as? JsonObject)?.get("items")?.jsonArray.orEmpty().mapNotNull {
+        val obj = it.jsonObject
+        val id = obj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+        val name = obj["name"]?.jsonPrimitive?.content ?: id
+        id to name
     }
 
     private class SortFilter : Filter.Select<String>("Sort by", SORT_LABELS) {
@@ -289,11 +298,34 @@ abstract class Silo :
             summary = "Empty uses the account's primary profile"
         }.let(screen::addPreference)
 
-        EditTextPreference(screen.context).apply {
+        val libraryPref = ListPreference(screen.context).apply {
             key = PREF_LIBRARY
-            title = "Library ID (optional)"
-            summary = "Empty shows every manga library"
-        }.let(screen::addPreference)
+            title = "Library"
+            summary = "%s"
+            entries = arrayOf("All libraries")
+            entryValues = arrayOf("")
+            setDefaultValue("")
+        }
+        screen.addPreference(libraryPref)
+        loadLibraryChoices(libraryPref)
+    }
+
+    // The libraries come from the server, so the list fills in once they have loaded
+    @OptIn(DelicateCoroutinesApi::class)
+    private fun loadLibraryChoices(pref: ListPreference) {
+        if (baseUrl.isBlank() || apiKey.isEmpty()) return
+        GlobalScope.launch(Dispatchers.IO) {
+            val libraries = try {
+                parseLibraries(client.get("$api/user/libraries", Fetch.XHR).parseAs<JsonElement>())
+            } catch (_: Exception) {
+                return@launch
+            }
+            if (libraries.isEmpty()) return@launch
+            Handler(Looper.getMainLooper()).post {
+                pref.entries = (listOf("All libraries") + libraries.map { it.second }).toTypedArray()
+                pref.entryValues = (listOf("") + libraries.map { it.first }).toTypedArray()
+            }
+        }
     }
 
     companion object {
