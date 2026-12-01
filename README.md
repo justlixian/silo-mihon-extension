@@ -1,27 +1,26 @@
-# Silo for Mihon (unofficial)
+<p align="center">
 
-A [Mihon](https://mihon.app) extension that reads manga and manhwa from your own [Silo](https://github.com/Silo-Server/silo-server) server.
+<a href="https://github.com/justlixian/silo-mihon-extension/actions/workflows/build.yml">
+<img alt="Build Status" src="https://img.shields.io/github/actions/workflow/status/justlixian/silo-mihon-extension/build.yml?label=Build&style=for-the-badge"></a>
 
-> Unofficial and not affiliated with Silo or Mihon. You need your own running Silo server with a manga library.
+<img alt="Current Version" src="https://img.shields.io/badge/dynamic/json?url=https://raw.githubusercontent.com/justlixian/silo-mihon-extension/repo/index.min.json&query=$[0].version&style=for-the-badge&color=61affe&label=Current%20Version">
+</p>
 
-## Install
+# Silo Extension
 
-1. In Mihon, go to **More → Settings → Browse → Extension stores → Add**.
-2. Paste this URL and tap **Add**:
+This repository contains an unofficial [Silo](https://github.com/Silo-Server/silo-server) extension for [Mihon](https://github.com/mihonapp/mihon). It reads manga and manhwa from your own Silo server.
 
-   ```
-   https://raw.githubusercontent.com/justlixian/silo-mihon-extension/repo/repo.json
-   ```
+You need your own running Silo server with a manga library.
 
-3. Go to **Browse → Extensions**, find **Silo**, and install it.
+## How to add the store
 
-If your Mihon only accepts the index file directly, use this instead:
+In Mihon, go to **More → Settings → Browse → Extension stores → Add**, paste this URL and tap **Add**:
 
 ```
-https://raw.githubusercontent.com/justlixian/silo-mihon-extension/repo/index.pb
+https://raw.githubusercontent.com/justlixian/silo-mihon-extension/repo/repo.json
 ```
 
-You can also download the APK from the [`repo` branch](https://github.com/justlixian/silo-mihon-extension/tree/repo/apk) and install it by hand. Mihon will then warn that the extension isn't from a store. That's expected for a sideloaded APK.
+Then go to **Browse → Extensions**, find **Silo** and install it.
 
 ## Setup
 
@@ -34,7 +33,7 @@ Open **Browse → Extensions → Silo → settings** and fill in:
 | Profile | No | Pick a profile from the list. Defaults to the account's primary profile. |
 | Libraries | No | Tick one or more manga libraries to show by default. None ticked shows every manga library. |
 
-The Profile and Library lists load from your server, so fill in the URL and API key first, then reopen the settings. If they only show the default entry, the server could not be reached.
+The Profile and Libraries lists load from your server, so fill in the URL and API key first, then reopen the settings. If they stay empty, the server could not be reached.
 
 If your server is only reachable over a VPN such as Tailscale, keep it running on your phone while you read.
 
@@ -45,32 +44,32 @@ Tap **Filter** in Browse (and tap **Reset** the first time so the list loads):
 - **Sort by**: Title (A-Z), Title (Z-A), Newest added, Oldest added.
 - **Libraries**: tick one or more libraries to show just those. With none ticked, the setting is used. When several are ticked, they are listed one after another (all of the first library, then the next).
 
-## How it works
+# Requests
 
-- Browse and search use Silo's `/api/v2/catalog` endpoint with `type=manga`.
-- Chapters come from the series' manga files, newest first.
-- Pages are read straight from each `.cbz` over HTTP range requests, so a chapter doesn't have to be downloaded in full before it opens.
+To request a feature or report a bug, [create an issue](https://github.com/justlixian/silo-mihon-extension/issues/new).
 
-## Build
+This is a small personal project, so a request doesn't guarantee a quick fix. Issues are open for anyone to pick up.
 
-Requirements: JDK 17 or newer and the Android SDK.
+# Contributing
+
+Contributions are welcome. Open an issue or a pull request.
+
+To build it yourself you need JDK 17 or newer and the Android SDK:
 
 ```
 ./gradlew :src:all:silo:assembleDebug
 ```
 
-The APK is written to `src/all/silo/build/outputs/apk/debug/`.
+The extension code is in `src/all/silo`.
 
-Or run the **Build Silo APK** workflow on GitHub and download the `silo-apk` artifact.
+## License
 
-## Releasing
+Licensed under the Apache License, Version 2.0, see [LICENSE](LICENSE). You may use, change and share it freely, including commercially, as long as you keep the license and copyright notices.
 
-Every push to `main` runs the **Build Silo APK** workflow. It builds the APK, then publishes the APK, icon and store index (`repo.json`, `index.pb`, `index.min.json`) to the `repo` branch. Mihon picks up the update from there.
+The build setup is copied from [keiyoushi/extensions-source](https://github.com/keiyoushi/extensions-source), which is also Apache-2.0.
 
-To release a new version, raise the version code in `src/all/silo/build.gradle.kts` and push to `main`.
+## Disclaimer
 
-Builds are signed with a debug key, so installing an update may require uninstalling the old extension first.
+This project is not affiliated with Silo, Mihon or Tachiyomi. Don't ask for help with this extension at the official support channels of Silo or Mihon.
 
-## Credits and license
-
-The build setup is copied from [keiyoushi/extensions-source](https://github.com/keiyoushi/extensions-source). Licensed under Apache-2.0, see [LICENSE](LICENSE).
+The developer of this extension has no affiliation with any content you read through it. It only shows what is on your own server.
