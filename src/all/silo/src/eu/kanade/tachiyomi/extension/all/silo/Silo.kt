@@ -173,12 +173,12 @@ abstract class Silo :
 
     override fun getFilterList(data: JsonElement?): FilterList {
         val filters = mutableListOf<Filter<*>>(SortFilter())
-        val libraries = parseLibraries(data)
+        val libraries = parseItems(data)
         if (libraries.isNotEmpty()) filters += LibraryFilter(libraries)
         return FilterList(filters)
     }
 
-    private fun parseLibraries(data: JsonElement?): List<Pair<String, String>> = (data as? JsonObject)?.get("items")?.jsonArray.orEmpty().mapNotNull {
+    private fun parseItems(data: JsonElement?): List<Pair<String, String>> = (data as? JsonObject)?.get("items")?.jsonArray.orEmpty().mapNotNull {
         val obj = it.jsonObject
         val id = obj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
         val name = obj["name"]?.jsonPrimitive?.content ?: id
@@ -292,11 +292,16 @@ abstract class Silo :
             }
         }.let(screen::addPreference)
 
-        EditTextPreference(screen.context).apply {
+        val profilePref = ListPreference(screen.context).apply {
             key = PREF_PROFILE
-            title = "Profile ID (optional)"
-            summary = "Empty uses the account's primary profile"
-        }.let(screen::addPreference)
+            title = "Profile"
+            summary = "%s"
+            entries = arrayOf("Primary profile")
+            entryValues = arrayOf("")
+            setDefaultValue("")
+        }
+        screen.addPreference(profilePref)
+        loadChoices(profilePref, "profiles", "Primary profile")
 
         val libraryPref = ListPreference(screen.context).apply {
             key = PREF_LIBRARY
@@ -307,23 +312,23 @@ abstract class Silo :
             setDefaultValue("")
         }
         screen.addPreference(libraryPref)
-        loadLibraryChoices(libraryPref)
+        loadChoices(libraryPref, "user/libraries", "All libraries")
     }
 
-    // The libraries come from the server, so the list fills in once they have loaded
+    // The choices come from the server, so the list fills in once they have loaded
     @OptIn(DelicateCoroutinesApi::class)
-    private fun loadLibraryChoices(pref: ListPreference) {
+    private fun loadChoices(pref: ListPreference, path: String, allLabel: String) {
         if (baseUrl.isBlank() || apiKey.isEmpty()) return
         GlobalScope.launch(Dispatchers.IO) {
-            val libraries = try {
-                parseLibraries(client.get("$api/user/libraries", Fetch.XHR).parseAs<JsonElement>())
+            val items = try {
+                parseItems(client.get("$api/$path", Fetch.XHR).parseAs<JsonElement>())
             } catch (_: Exception) {
                 return@launch
             }
-            if (libraries.isEmpty()) return@launch
+            if (items.isEmpty()) return@launch
             Handler(Looper.getMainLooper()).post {
-                pref.entries = (listOf("All libraries") + libraries.map { it.second }).toTypedArray()
-                pref.entryValues = (listOf("") + libraries.map { it.first }).toTypedArray()
+                pref.entries = (listOf(allLabel) + items.map { it.second }).toTypedArray()
+                pref.entryValues = (listOf("") + items.map { it.first }).toTypedArray()
             }
         }
     }
