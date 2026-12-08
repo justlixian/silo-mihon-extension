@@ -32,6 +32,7 @@ rootProject.name = "Keiyoushi"
  * Add or remove modules to load as needed for local development here.
  */
 loadIndividualExtension("all", "silo")
+loadIndividualExtension("all", "silobooks")
 
 /**
  * ===================================== COMMON CONFIGURATION ======================================
