@@ -19,6 +19,8 @@ keiyoushi {
 }
 
 dependencies {
-    // Hyoukan's text API. compileOnly: the app supplies the real classes, they must not be bundled.
-    add("compileOnly", project(":lib:hyoukantext"))
+    // Hyoukan's text API, compile-only: the app supplies the real classes, they must not be bundled.
+    // The release API variant is named explicitly because the plugin's extensionProvidedClasspath
+    // has no build-type attributes to choose between debug and release.
+    add("compileOnly", project(path = ":lib:hyoukantext", configuration = "releaseApiElements"))
 }
