@@ -24,7 +24,6 @@ internal class EntryIndex(private val entries: Map<String, Entry>) {
         val normalized = normalizePath(path)
         val decoded = percentDecode(normalized)
         return entries[normalized] ?: entries[decoded] ?: lower[decoded.lowercase()]
-        
     }
 }
 
