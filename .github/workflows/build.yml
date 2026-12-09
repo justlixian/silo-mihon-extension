@@ -1,4 +1,4 @@
-name: Build Silo APK
+name: Build Silo APKs
 
 on:
   push:
@@ -36,12 +36,17 @@ jobs:
           ALIAS: ${{ secrets.ALIAS }}
           KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew :src:all:silo:assembleRelease
+        run: ./gradlew :src:all:silo:assembleRelease :src:all:silobooks:assembleRelease
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: silo-apk
           path: src/all/silo/build/outputs/apk/release/*.apk
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: silobooks-apk
+          path: src/all/silobooks/build/outputs/apk/release/*.apk
 
       # ---- publish to the "repo" branch ----
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,25 +57,39 @@ jobs:
 
       - name: Update Mihon store
         run: |
-          APK_SRC=$(ls src/all/silo/build/outputs/apk/release/*.apk | head -n 1)
           AAPT=$(ls $ANDROID_HOME/build-tools/*/aapt | sort -V | tail -n 1)
           APKSIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -n 1)
-          BADGING=$("$AAPT" dump badging "$APK_SRC" | grep "^package:")
-          PKG="eu.kanade.tachiyomi.extension.all.silo"
-          CODE=$(echo "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
-          VER=$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
-          KEY=$("$APKSIGNER" verify --print-certs "$APK_SRC" | grep -m1 "certificate SHA-256 digest" | awk '{print $NF}')
-          APK_NAME="tachiyomi-all.silo-v${VER}.apk"
           BASE="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/repo"
 
-          cd repo-branch
-          mkdir -p apk icon
-          rm -f apk/*.apk icon/*.png
-          cp "../$APK_SRC" "apk/$APK_NAME"
-          ICON=../src/all/silo/res/mipmap-xxxhdpi/ic_launcher.png
-          if [ -f "$ICON" ]; then cp "$ICON" "icon/$PKG.png"; fi
+          mkdir -p repo-branch/apk repo-branch/icon
+          rm -f repo-branch/apk/*.apk repo-branch/icon/*.png
+          : > exts.txt
+          KEY=""
+          VERS=""
 
-          python3 - "$PKG" "$VER" "$CODE" "$APK_NAME" "$KEY" "$BASE" "https://github.com/${GITHUB_REPOSITORY}" <<'PY'
+          for MOD in silo silobooks; do
+            APK_SRC=$(ls src/all/$MOD/build/outputs/apk/release/*.apk | head -n 1)
+            BADGING=$("$AAPT" dump badging "$APK_SRC" | grep "^package:")
+            PKG="eu.kanade.tachiyomi.extension.all.$MOD"
+            CODE=$(echo "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
+            VER=$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+            if [ -z "$KEY" ]; then
+              KEY=$("$APKSIGNER" verify --print-certs "$APK_SRC" | grep -m1 "certificate SHA-256 digest" | awk '{print $NF}')
+            fi
+            case "$MOD" in
+              silo) NAME="Silo"; SID=2853343043095180159 ;;
+              silobooks) NAME="Silo (EPUB)"; SID=1226461974044202010 ;;
+            esac
+            APK_NAME="tachiyomi-all.$MOD-v${VER}.apk"
+            cp "$APK_SRC" "repo-branch/apk/$APK_NAME"
+            ICON=src/all/$MOD/res/mipmap-xxxhdpi/ic_launcher.png
+            if [ -f "$ICON" ]; then cp "$ICON" "repo-branch/icon/$PKG.png"; fi
+            echo "$PKG|$VER|$CODE|$APK_NAME|$NAME|$SID" >> exts.txt
+            VERS="$VERS $MOD-v$VER"
+          done
+
+          cd repo-branch
+          python3 - "$KEY" "$BASE" "https://github.com/${GITHUB_REPOSITORY}" ../exts.txt <<'PY'
           import gzip, json, sys
 
           def varint(n):
@@ -99,33 +118,37 @@ jobs:
           def m(f, d):
               return tag(f, 2) + varint(len(d)) + d
 
-          pkg, ver, code, apk, key, base, site = sys.argv[1:8]
-          lib = ".".join(ver.split(".")[:2])
-          SID = 2853343043095180159
+          key, base, site, listing = sys.argv[1:5]
+          exts, mins = b"", []
+          for line in open(listing):
+              pkg, ver, code, apk, name, sid = line.strip().split("|")
+              sid = int(sid)
+              lib = ".".join(ver.split(".")[:2])
+              source = i(1, sid) + s(2, name) + s(3, "all") + s(4, site)
+              res = s(1, f"{base}/apk/{apk}") + s(2, f"{base}/icon/{pkg}.png")
+              ext = (s(1, f"Tachiyomi: {name}") + s(2, pkg) + m(3, res) + s(4, lib)
+                     + i(5, int(code)) + s(6, ver) + i(7, 3) + m(8, source))
+              exts += m(1, ext)
+              mins.append({"name": f"Tachiyomi: {name}", "pkg": pkg, "apk": apk,
+                           "lang": "all", "code": int(code), "version": ver,
+                           "nsfw": 1,
+                           "sources": [{"name": name, "lang": "all",
+                                        "id": str(sid), "baseUrl": ""}]})
 
-          source = i(1, SID) + s(2, "Silo") + s(3, "all") + s(4, site)
-          res = s(1, f"{base}/apk/{apk}") + s(2, f"{base}/icon/{pkg}.png")
-          ext = (s(1, "Tachiyomi: Silo") + s(2, pkg) + m(3, res) + s(4, lib)
-                 + i(5, int(code)) + s(6, ver) + i(7, 3) + m(8, source))
           index = (s(1, "Silo") + s(2, "silo") + s(3, key) + m(4, s(1, site))
-                   + m(101, m(1, ext)))
+                   + m(101, exts))
 
           open("index.pb", "wb").write(gzip.compress(index))
           json.dump({"index_v2": f"{base}/index.pb",
                      "meta": {"name": "Silo", "website": site,
                               "signingKeyFingerprint": key}},
                     open("repo.json", "w"), separators=(",", ":"))
-          json.dump([{"name": "Tachiyomi: Silo", "pkg": pkg, "apk": apk,
-                      "lang": "all", "code": int(code), "version": ver,
-                      "nsfw": 1,
-                      "sources": [{"name": "Silo", "lang": "all",
-                                   "id": str(SID), "baseUrl": ""}]}],
-                    open("index.min.json", "w"), separators=(",", ":"))
+          json.dump(mins, open("index.min.json", "w"), separators=(",", ":"))
           PY
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git add -f apk
-          git diff --cached --quiet || git commit -m "Publish v${VER}"
+          git diff --cached --quiet || git commit -m "Publish${VERS}"
           git push origin repo
