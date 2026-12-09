@@ -1,11 +1,12 @@
 package eu.kanade.tachiyomi.source.text
 
-import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.SChapter
 import kotlinx.serialization.Serializable
 import java.io.InputStream
 
 // Compile-time stand-ins for Hyoukan's text source API (source-api/.../source/text).
+// TextSource really extends Source in the app. It is left out here on purpose: SiloBooks is already a
+// Source through HttpSource, and a second Source path makes the @Source processor think `id` is overridden.
 // They are only ever compiled against (compileOnly): the app provides the real classes at runtime,
 // so the names, packages and signatures here must match Hyoukan's exactly.
 
@@ -46,7 +47,7 @@ data class TextSearchHit(
     val documentLength: Int = 0,
 )
 
-interface TextSource : Source {
+interface TextSource {
     val textCapabilities: TextCapabilities get() = TextCapabilities()
 
     suspend fun getTextPageList(chapter: SChapter): List<TextPage>
