@@ -24,6 +24,7 @@ internal class EntryIndex(private val entries: Map<String, Entry>) {
         val normalized = normalizePath(path)
         val decoded = percentDecode(normalized)
         return entries[normalized] ?: entries[decoded] ?: lower[decoded.lowercase()]
+        
     }
 }
 
@@ -188,7 +189,15 @@ internal fun percentDecode(value: String): String {
 internal fun resolvePath(dir: String, href: String): String {
     val clean = href.substringBefore('#').substringBefore('?')
     val decoded = percentDecode(clean)
-    return normalizePath(if (decoded.startsWith("/")) decoded else if (dir.isEmpty()) decoded else "$dir/$decoded")
+    return normalizePath(
+        if (decoded.startsWith("/")) {
+            decoded
+        } else if (dir.isEmpty()) {
+            decoded
+        } else {
+            "$dir/$decoded"
+        },
+    )
 }
 
 private fun resolveWithFragment(dir: String, href: String): String {
